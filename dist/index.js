@@ -14109,10 +14109,14 @@ var TOOLS = [
   },
   {
     name: "reserve_tickets",
-    description: "Hold/reserve selected seats for a showtime. Reservations typically expire after 10 minutes if not purchased.",
+    description: "Hold/reserve selected seats for a showtime (commitment). Requires confirm=true to reserve; otherwise returns a preview without reserving.",
     inputSchema: {
       type: "object",
       properties: {
+        confirm: {
+          type: "boolean",
+          description: "Must be true to actually reserve. Defaults to false (preview only)."
+        },
         showtime_id: {
           type: "string",
           description: "The showtime ID"
@@ -14143,10 +14147,14 @@ var TOOLS = [
   },
   {
     name: "purchase_tickets",
-    description: "Complete a ticket purchase using a held reservation. Requires a valid reservation ID and payment method.",
+    description: "Complete a ticket purchase using a held reservation (PAID action \u2014 charges money). Requires confirm=true to charge and buy; otherwise returns a preview without purchasing.",
     inputSchema: {
       type: "object",
       properties: {
+        confirm: {
+          type: "boolean",
+          description: "Must be true to actually charge and purchase. Defaults to false (preview only)."
+        },
         reservation_id: {
           type: "string",
           description: "The reservation ID from a previous reserve_tickets call"
@@ -14381,6 +14389,16 @@ async function handleGetSeatMap(client, args) {
   ].join("\n");
 }
 async function handleReserveTickets(client, args) {
+  if (args.confirm !== true) {
+    return JSON.stringify({
+      success: false,
+      preview: true,
+      action: "reserve_tickets",
+      showtime_id: args.showtime_id,
+      seat_ids: args.seat_ids,
+      message: "PREVIEW ONLY \u2014 no seats were reserved. Re-call reserve_tickets with confirm=true to hold these seats."
+    });
+  }
   const reservation = await client.reserveTickets({
     showtimeId: args.showtime_id,
     seatIds: args.seat_ids,
@@ -14407,6 +14425,16 @@ async function handleReserveTickets(client, args) {
   ].join("\n");
 }
 async function handlePurchaseTickets(client, args) {
+  if (args.confirm !== true) {
+    return JSON.stringify({
+      success: false,
+      preview: true,
+      action: "purchase_tickets",
+      reservation_id: args.reservation_id,
+      billing_email: args.billing_email,
+      message: "PREVIEW ONLY \u2014 no payment was made. Purchasing tickets is a PAID action. Re-call purchase_tickets with confirm=true to charge and buy."
+    });
+  }
   const purchase = await client.purchaseTickets({
     reservationId: args.reservation_id,
     paymentMethod: args.payment_method,
@@ -14414,6 +14442,13 @@ async function handlePurchaseTickets(client, args) {
     rewardsPointsToRedeem: args.rewards_points_to_redeem,
     billingEmail: args.billing_email
   });
+  if (!purchase || !purchase.orderId || !purchase.confirmationCode) {
+    return JSON.stringify({
+      success: false,
+      isError: true,
+      error: "Could not confirm the purchase \u2014 no order ID/confirmation code returned. The charge may NOT have completed. Verify on fandango.com (your account orders) before assuming success."
+    });
+  }
   const seats = purchase.seats.map((s) => `  Row ${s.row}, Seat ${s.number} - $${s.price.toFixed(2)}`).join("\n");
   return [
     `**Purchase Complete! \u{1F3AC}**`,

@@ -464,10 +464,14 @@ const TOOLS: Tool[] = [
   {
     name: "reserve_tickets",
     description:
-      "Hold/reserve selected seats for a showtime. Reservations typically expire after 10 minutes if not purchased.",
+      "Hold/reserve selected seats for a showtime (commitment). Requires confirm=true to reserve; otherwise returns a preview without reserving.",
     inputSchema: {
       type: "object",
       properties: {
+        confirm: {
+          type: "boolean",
+          description: "Must be true to actually reserve. Defaults to false (preview only).",
+        },
         showtime_id: {
           type: "string",
           description: "The showtime ID",
@@ -499,10 +503,14 @@ const TOOLS: Tool[] = [
   {
     name: "purchase_tickets",
     description:
-      "Complete a ticket purchase using a held reservation. Requires a valid reservation ID and payment method.",
+      "Complete a ticket purchase using a held reservation (PAID action — charges money). Requires confirm=true to charge and buy; otherwise returns a preview without purchasing.",
     inputSchema: {
       type: "object",
       properties: {
+        confirm: {
+          type: "boolean",
+          description: "Must be true to actually charge and purchase. Defaults to false (preview only).",
+        },
         reservation_id: {
           type: "string",
           description: "The reservation ID from a previous reserve_tickets call",
@@ -794,6 +802,17 @@ async function handleReserveTickets(
   client: FandangoClient,
   args: ToolArgs
 ): Promise<string> {
+  // CONFIRM GATE: reserving seats is a commitment. Short-circuit BEFORE the API mutation.
+  if (args.confirm !== true) {
+    return JSON.stringify({
+      success: false,
+      preview: true,
+      action: "reserve_tickets",
+      showtime_id: args.showtime_id,
+      seat_ids: args.seat_ids,
+      message: "PREVIEW ONLY — no seats were reserved. Re-call reserve_tickets with confirm=true to hold these seats.",
+    });
+  }
   const reservation = await client.reserveTickets({
     showtimeId: args.showtime_id as string,
     seatIds: args.seat_ids as string[],
@@ -832,6 +851,17 @@ async function handlePurchaseTickets(
   client: FandangoClient,
   args: ToolArgs
 ): Promise<string> {
+  // CONFIRM GATE: purchasing charges money. Short-circuit BEFORE the API mutation.
+  if (args.confirm !== true) {
+    return JSON.stringify({
+      success: false,
+      preview: true,
+      action: "purchase_tickets",
+      reservation_id: args.reservation_id,
+      billing_email: args.billing_email,
+      message: "PREVIEW ONLY — no payment was made. Purchasing tickets is a PAID action. Re-call purchase_tickets with confirm=true to charge and buy.",
+    });
+  }
   const purchase = await client.purchaseTickets({
     reservationId: args.reservation_id as string,
     paymentMethod: args.payment_method as {
@@ -843,6 +873,15 @@ async function handlePurchaseTickets(
     rewardsPointsToRedeem: args.rewards_points_to_redeem as number | undefined,
     billingEmail: args.billing_email as string,
   });
+
+  // VERIFY-OR-FAIL-LOUD: only claim success if Fandango returned a real order/confirmation.
+  if (!purchase || !purchase.orderId || !purchase.confirmationCode) {
+    return JSON.stringify({
+      success: false,
+      isError: true,
+      error: "Could not confirm the purchase — no order ID/confirmation code returned. The charge may NOT have completed. Verify on fandango.com (your account orders) before assuming success.",
+    });
+  }
 
   const seats = purchase.seats
     .map((s) => `  Row ${s.row}, Seat ${s.number} - $${s.price.toFixed(2)}`)

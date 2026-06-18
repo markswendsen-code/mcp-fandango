@@ -1,6 +1,6 @@
 {
   "name": "@striderlabs/mcp-fandango",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP connector for Fandango movie tickets",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
